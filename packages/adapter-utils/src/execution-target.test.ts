@@ -280,6 +280,76 @@ describe("runAdapterExecutionTargetProcess", () => {
       }),
     );
   });
+
+  it("emits periodic heartbeat tokens while the process is running", async () => {
+    vi.useFakeTimers();
+    const onLog = vi.fn(async (_stream: "stdout" | "stderr", _chunk: string) => {});
+
+    vi.spyOn(serverUtils, "runChildProcess").mockImplementation(async () => {
+      // Allow two heartbeat intervals to elapse before the process "completes".
+      await vi.advanceTimersByTimeAsync(20_000);
+      return {
+        exitCode: 0,
+        signal: null,
+        timedOut: false,
+        stdout: "",
+        stderr: "",
+        pid: null,
+        startedAt: new Date().toISOString(),
+      };
+    });
+
+    try {
+      await runAdapterExecutionTargetProcess("run-heartbeat", null, "agent-cli", [], {
+        cwd: "/tmp/local",
+        env: {},
+        timeoutSec: 0,
+        graceSec: 1,
+        onLog,
+        heartbeatIntervalMs: 10_000,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const heartbeatCalls = onLog.mock.calls.filter(
+      ([stream, chunk]) => stream === "stdout" && chunk.trim() === serverUtils.PAPERCLIP_HEARTBEAT_TOKEN,
+    );
+    expect(heartbeatCalls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("does not emit heartbeat tokens when heartbeatIntervalMs is disabled", async () => {
+    vi.useFakeTimers();
+    const onLog = vi.fn(async () => {});
+
+    vi.spyOn(serverUtils, "runChildProcess").mockImplementation(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+      return {
+        exitCode: 0,
+        signal: null,
+        timedOut: false,
+        stdout: "",
+        stderr: "",
+        pid: null,
+        startedAt: new Date().toISOString(),
+      };
+    });
+
+    try {
+      await runAdapterExecutionTargetProcess("run-no-heartbeat", null, "agent-cli", [], {
+        cwd: "/tmp/local",
+        env: {},
+        timeoutSec: 0,
+        graceSec: 1,
+        onLog,
+        heartbeatIntervalMs: 0,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(onLog).not.toHaveBeenCalled();
+  });
 });
 
 describe("ensureAdapterExecutionTargetRuntimeCommandInstalled", () => {

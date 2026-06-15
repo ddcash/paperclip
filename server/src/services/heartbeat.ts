@@ -181,6 +181,7 @@ import {
   type SessionCompactionPolicy,
 } from "@paperclipai/adapter-utils";
 import {
+  PAPERCLIP_HEARTBEAT_TOKEN,
   readPaperclipSkillSyncPreference,
   writePaperclipSkillSyncPreference,
 } from "@paperclipai/adapter-utils/server-utils";
@@ -8820,6 +8821,18 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
 
       const currentUserRedactionOptions = await getCurrentUserRedactionOptions();
       const onLog = async (stream: "stdout" | "stderr", chunk: string) => {
+        if (chunk.trim() === PAPERCLIP_HEARTBEAT_TOKEN) {
+          // Synthetic adapter heartbeat: refresh lastOutputAt only. Not
+          // appended to excerpts, run logs, or live events.
+          outputProgressState.pending = {
+            at: new Date(),
+            seq: outputSeq,
+            stream,
+            bytes: persistedLogBytes,
+          };
+          await flushOutputProgress();
+          return;
+        }
         const sanitizedChunk = compactRunLogChunk(
           redactCurrentUserText(chunk, currentUserRedactionOptions),
         );

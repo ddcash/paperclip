@@ -78,6 +78,18 @@ function signalRunningProcess(
 export const runningProcesses = new Map<string, RunningProcess>();
 export const MAX_CAPTURE_BYTES = 4 * 1024 * 1024;
 export const MAX_EXCERPT_BYTES = 32 * 1024;
+
+/**
+ * Synthetic stdout token emitted periodically during long-running adapter
+ * processes so the server's `lastOutputAt` tracking stays fresh even when
+ * the underlying CLI produces no real output for extended stretches (e.g.
+ * 30-90s inference cycles on local models). Consumers must filter this
+ * token out of user-visible logs/excerpts before display or storage.
+ */
+export const PAPERCLIP_HEARTBEAT_TOKEN = "__PAPERCLIP_HEARTBEAT__";
+
+/** Default interval between synthetic heartbeat tokens for sessioned local adapters. */
+export const DEFAULT_HEARTBEAT_TOKEN_INTERVAL_MS = 5 * 60 * 1000;
 const TERMINAL_RESULT_SCAN_OVERLAP_CHARS = 64 * 1024;
 const DEFAULT_PAPERCLIP_INSTANCE_ID = "default";
 const PATH_SEGMENT_RE = /^[a-zA-Z0-9_-]+$/;

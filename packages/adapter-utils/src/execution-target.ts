@@ -20,7 +20,9 @@ import {
 } from "./sandbox-callback-bridge.js";
 import { createSshCommandManagedRuntimeRunner, parseSshRemoteExecutionSpec, runSshCommand, shellQuote } from "./ssh.js";
 import {
+  DEFAULT_HEARTBEAT_TOKEN_INTERVAL_MS,
   ensureCommandResolvable,
+  PAPERCLIP_HEARTBEAT_TOKEN,
   resolveCommandForLogs,
   runChildProcess,
   type RunProcessResult,
@@ -82,6 +84,13 @@ export interface AdapterExecutionTargetProcessOptions {
   onLog: (stream: "stdout" | "stderr", chunk: string) => Promise<void>;
   onSpawn?: (meta: { pid: number; processGroupId: number | null; startedAt: string }) => Promise<void>;
   terminalResultCleanup?: TerminalResultCleanupOptions;
+  /**
+   * Interval at which a synthetic `PAPERCLIP_HEARTBEAT_TOKEN` is written to
+   * stdout while the process is running, refreshing `lastOutputAt` during
+   * long inference cycles that produce no real output. Defaults to
+   * `DEFAULT_HEARTBEAT_TOKEN_INTERVAL_MS`. Pass `0` or `null` to disable.
+   */
+  heartbeatIntervalMs?: number | null;
 }
 
 export interface AdapterExecutionTargetShellOptions {
@@ -401,39 +410,54 @@ export async function runAdapterExecutionTargetProcess(
   args: string[],
   options: AdapterExecutionTargetProcessOptions,
 ): Promise<RunProcessResult> {
-  if (target?.kind === "remote" && target.transport === "sandbox") {
-    const runner = requireSandboxRunner(target);
-    const env = sanitizeRemoteExecutionEnv(options.env);
-    return await runner.execute({
-      command,
-      args,
-      cwd: target.remoteCwd,
-      env,
-      stdin: options.stdin,
-      timeoutMs: options.timeoutSec > 0 ? options.timeoutSec * 1000 : target.timeoutMs ?? undefined,
-      onLog: options.onLog,
-      onSpawn: options.onSpawn
-        ? async (meta) => options.onSpawn?.({ ...meta, processGroupId: null })
-        : undefined,
-    });
+  const heartbeatIntervalMs =
+    options.heartbeatIntervalMs === undefined
+      ? DEFAULT_HEARTBEAT_TOKEN_INTERVAL_MS
+      : options.heartbeatIntervalMs;
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  if (heartbeatIntervalMs && heartbeatIntervalMs > 0) {
+    heartbeatTimer = setInterval(() => {
+      void options.onLog("stdout", `${PAPERCLIP_HEARTBEAT_TOKEN}\n`);
+    }, heartbeatIntervalMs);
   }
 
-  const env =
-    target?.kind === "remote" && target.transport === "ssh"
-      ? sanitizeRemoteExecutionEnv(options.env)
-      : options.env;
+  try {
+    if (target?.kind === "remote" && target.transport === "sandbox") {
+      const runner = requireSandboxRunner(target);
+      const env = sanitizeRemoteExecutionEnv(options.env);
+      return await runner.execute({
+        command,
+        args,
+        cwd: target.remoteCwd,
+        env,
+        stdin: options.stdin,
+        timeoutMs: options.timeoutSec > 0 ? options.timeoutSec * 1000 : target.timeoutMs ?? undefined,
+        onLog: options.onLog,
+        onSpawn: options.onSpawn
+          ? async (meta) => options.onSpawn?.({ ...meta, processGroupId: null })
+          : undefined,
+      });
+    }
 
-  return await runChildProcess(runId, command, args, {
-    cwd: options.cwd,
-    env,
-    stdin: options.stdin,
-    timeoutSec: options.timeoutSec,
-    graceSec: options.graceSec,
-    onLog: options.onLog,
-    onSpawn: options.onSpawn,
-    terminalResultCleanup: options.terminalResultCleanup,
-    remoteExecution: adapterExecutionTargetToRemoteSpec(target),
-  });
+    const env =
+      target?.kind === "remote" && target.transport === "ssh"
+        ? sanitizeRemoteExecutionEnv(options.env)
+        : options.env;
+
+    return await runChildProcess(runId, command, args, {
+      cwd: options.cwd,
+      env,
+      stdin: options.stdin,
+      timeoutSec: options.timeoutSec,
+      graceSec: options.graceSec,
+      onLog: options.onLog,
+      onSpawn: options.onSpawn,
+      terminalResultCleanup: options.terminalResultCleanup,
+      remoteExecution: adapterExecutionTargetToRemoteSpec(target),
+    });
+  } finally {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+  }
 }
 
 export async function runAdapterExecutionTargetShellCommand(
